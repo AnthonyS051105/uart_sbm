@@ -44,8 +44,8 @@
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-uint8_t rx_buffer[64];
-uint8_t tx_buffer[128];
+uint32_t dwt_start, dwt_stop, dwt_delta;
+char tx_buf[256];
 HAL_StatusTypeDef uart_status;
 /* USER CODE END PV */
 
@@ -59,7 +59,12 @@ static void MX_USART2_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+void DWT_Init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
 /* USER CODE END 0 */
 
 /**
@@ -93,53 +98,81 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  // Kirim pesan awal ke Serial Monitor
-  char *msg_init = "=== Praktikum 1: Blocking UART Analysis ===\r\n";
-  HAL_UART_Transmit(&huart2, (uint8_t*)msg_init, strlen(msg_init), HAL_MAX_DELAY);
+  DWT_Init();
 
-  char *msg_skenario = "[INFO] Skenario A: HAL_MAX_DELAY aktif. Tekan tombol...\r\n";
-  HAL_UART_Transmit(&huart2, (uint8_t*)msg_skenario, strlen(msg_skenario), HAL_MAX_DELAY);
+  // Header
+  char *msg_header =
+      "=== Praktikum 2: DWT Cycle Profiling ===\r\n"
+      "Board  : STM32F401CCU6 (BlackPill)\r\n"
+      "Clock  : 84 MHz | 1 siklus = ~11.9 ns\r\n"
+      "-----------------------------------------\r\n";
+  HAL_UART_Transmit(&huart2, (uint8_t*)msg_header, strlen(msg_header), HAL_MAX_DELAY);
+
+  // ============================================================
+  // INSTRUKSI 1: HAL_Delay(10)
+  // ============================================================
+  DWT->CYCCNT = 0;
+  dwt_start = DWT->CYCCNT;
+      HAL_Delay(10);
+  dwt_stop = DWT->CYCCNT;
+  dwt_delta = dwt_stop - dwt_start;
+
+  int len = snprintf(tx_buf, sizeof(tx_buf),
+      "[1] HAL_Delay(10)\r\n"
+      "    Siklus (delta) : %lu\r\n"
+      "    Waktu aktual   : %lu us\r\n\r\n",
+      dwt_delta,
+      dwt_delta / 84);
+  HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, len, HAL_MAX_DELAY);
+
+  // ============================================================
+  // INSTRUKSI 2: HAL_GPIO_WritePin
+  // ============================================================
+  DWT->CYCCNT = 0;
+  dwt_start = DWT->CYCCNT;
+      HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+  dwt_stop = DWT->CYCCNT;
+  dwt_delta = dwt_stop - dwt_start;
+
+  len = snprintf(tx_buf, sizeof(tx_buf),
+      "[2] HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET)\r\n"
+      "    Siklus (delta) : %lu\r\n"
+      "    Waktu aktual   : %lu ns\r\n\r\n",
+      dwt_delta,
+      dwt_delta * 1000 / 84);  // dalam nanodetik agar tidak 0
+  HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, len, HAL_MAX_DELAY);
+
+  // ============================================================
+  // INSTRUKSI 3: Direct Register Access — BSRR
+  // PC13 = pin 13 → reset bit = pin 13 + 16 = bit 29
+  // ============================================================
+  DWT->CYCCNT = 0;
+  dwt_start = DWT->CYCCNT;
+      GPIOC->BSRR = (1UL << 29);
+  dwt_stop = DWT->CYCCNT;
+  dwt_delta = dwt_stop - dwt_start;
+
+  len = snprintf(tx_buf, sizeof(tx_buf),
+      "[3] GPIOC->BSRR = (1UL << 29)\r\n"
+      "    Siklus (delta) : %lu\r\n"
+      "    Waktu aktual   : %lu ns\r\n\r\n",
+      dwt_delta,
+      dwt_delta * 1000 / 84);  // dalam nanodetik
+  HAL_UART_Transmit(&huart2, (uint8_t*)tx_buf, len, HAL_MAX_DELAY);
+
+  // Footer
+  char *msg_done =
+      "-----------------------------------------\r\n"
+      "[INFO] Profiling selesai.\r\n"
+      "=========================================\r\n";
+  HAL_UART_Transmit(&huart2, (uint8_t*)msg_done, strlen(msg_done), HAL_MAX_DELAY);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  /* ============================================================
-	   * SKENARIO A: Ganti HAL_MAX_DELAY dengan 10 untuk Skenario B
-	   * ============================================================ */
-
-	  // ---- SKENARIO A: timeout = HAL_MAX_DELAY ----
-	  uart_status = HAL_UART_Receive(&huart2, rx_buffer, 33, HAL_MAX_DELAY);
-
-	  // ---- SKENARIO B: timeout = 10ms (uncomment ini, comment Skenario A) ----
-	  // uart_status = HAL_UART_Receive(&huart2, rx_buffer, 33, 10);
-
-	  /* ============================================================
-	   * Kode di bawah ini TIDAK akan tercapai pada Skenario A
-	   * selama tidak ada data serial masuk
-	   * ============================================================ */
-
-	  // Cek tombol PA0
-	  if (HAL_GPIO_ReadPin(BTN_GPIO_Port, BTN_Pin) == GPIO_PIN_RESET)
-	  {
-		  HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin); // Toggle LED
-
-	     char *msg_btn = "[BTN] Tombol terdeteksi! LED di-toggle.\r\n";
-	     HAL_UART_Transmit(&huart2, (uint8_t*)msg_btn, strlen(msg_btn), 100);
-
-	     HAL_Delay(200); // debounce
-	  }
-
-	  // Jika ada data UART masuk (berlaku di kedua skenario jika data diterima)
-	  if (uart_status == HAL_OK && rx_buffer[0] >= 0x20 && rx_buffer[0] <= 0x7E)
-	  {
-	     rx_buffer[33] = '\0'; // null terminate
-	     int len = snprintf((char*)tx_buffer, sizeof(tx_buffer),
-	               "[UART RX] Data diterima: %s\r\n", rx_buffer);
-	     HAL_UART_Transmit(&huart2, tx_buffer, len, 100);
-	  }
-
+	  HAL_Delay(1000);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -266,6 +299,28 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 
 /* USER CODE END 4 */
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM1 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM1)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.
