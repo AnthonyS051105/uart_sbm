@@ -121,9 +121,9 @@ int main(void)
 	   * ============================================================ */
 
 	  // Cek tombol PA0
-	  if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET)
+	  if (HAL_GPIO_ReadPin(BTN_GPIO_Port, BTN_Pin) == GPIO_PIN_RESET)
 	  {
-	     HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13); // Toggle LED
+		  HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin); // Toggle LED
 
 	     char *msg_btn = "[BTN] Tombol terdeteksi! LED di-toggle.\r\n";
 	     HAL_UART_Transmit(&huart2, (uint8_t*)msg_btn, strlen(msg_btn), 100);
@@ -132,13 +132,14 @@ int main(void)
 	  }
 
 	  // Jika ada data UART masuk (berlaku di kedua skenario jika data diterima)
-	  if (uart_status == HAL_OK)
+	  if (uart_status == HAL_OK && rx_buffer[0] >= 0x20 && rx_buffer[0] <= 0x7E)
 	  {
 	     rx_buffer[33] = '\0'; // null terminate
 	     int len = snprintf((char*)tx_buffer, sizeof(tx_buffer),
 	               "[UART RX] Data diterima: %s\r\n", rx_buffer);
 	     HAL_UART_Transmit(&huart2, tx_buffer, len, 100);
 	  }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -254,7 +255,7 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin : BTN_Pin */
   GPIO_InitStruct.Pin = BTN_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(BTN_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
